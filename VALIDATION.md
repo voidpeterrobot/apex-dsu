@@ -2,7 +2,7 @@
 
 ## What has passed
 
-Tests used stable Rust 1.96.1, x86-64 Linux and a Windows GNU x64 cross-build under Wine. The MSVC target passed compilation checks and Clippy. The Windows CI job is configured to build, test and package on a native Windows runner. A native Windows run has not been observed here.
+Tests used stable Rust 1.96.1, x86-64 Linux and a Windows GNU x64 cross-build under Wine. The MSVC target passed compilation checks and Clippy. The [Windows workflows](README.md#windows-workflows) separate branch tests from manual and release builds. A native Windows run has not been observed here.
 
 | Check | Evidence |
 | --- | --- |

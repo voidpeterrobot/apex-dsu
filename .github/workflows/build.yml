@@ -1,0 +1,72 @@
+name: Windows build
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and package Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --workspace --all-features --locked --release
+      - run: python tools/package_windows.py
+      - name: Upload portable Windows ZIP for testing
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*-windows-x64.zip
+          archive: false
+          if-no-files-found: error
+      - name: Pass packages to the release job
+        if: github.event_name == 'release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    name: Attach packages to the published release
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: dist
+      - name: Upload Windows and source ZIPs with SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        shell: pwsh
+        run: |
+          $paths = foreach ($kind in 'windows-x64', 'source') {
+            $matchesForKind = @(Get-ChildItem -Path "dist/apex-dsu-*-$kind.zip" -File)
+            if ($matchesForKind.Count -ne 1) { throw "Expected one $kind ZIP" }
+            $zip = $matchesForKind[0]
+            $checksum = "$($zip.FullName).sha256"
+            $hash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
+            $expected = (Get-Content -Raw -LiteralPath $checksum).Trim()
+            if ($expected -ne "$hash  $($zip.Name)") { throw "Checksum mismatch for $($zip.Name)" }
+            $zip.FullName
+            $checksum
+          }
+          gh release upload -- "$env:RELEASE_TAG" @paths

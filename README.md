@@ -8,7 +8,7 @@ A lightweight Windows x64 motion server for the Flydigi **Apex 4, Apex 5 and Ape
 
 ## Quick start on Windows
 
-1. Download `apex-dsu-<version>-windows-x64.zip` from Releases or a [Windows test build](#windows-test-builds-and-releases). Extract the entire ZIP and keep the three executables together.
+1. Download `apex-dsu-<version>-windows-x64.zip` from Releases or a [manual Windows build](#windows-workflows). Extract the entire ZIP and keep the three executables together.
 2. Open **apex-dsu.exe**. Choose **Simulation** and **Motion only**, then **Start service**. The panel should show a changing pitch, yaw or roll and acceleration near 1 g.
 3. Add the controller in your emulator as described below.
 4. Stop the simulation. Connect one controller by USB or its receiver, follow the model notes below, select **Apex controller** and start again. The server detects the model automatically.
@@ -62,10 +62,14 @@ For a physical controller, use `apex-dsuctl.exe start` or run one of these foreg
 - `--verbose` logs valid incoming requests at a limited rate and reports sample-to-send timing on exit. Background launch logs go to `%LOCALAPPDATA%\ApexDSU\service-26760.log` (the port changes with `--port`). The next background launch on that port replaces the log.
 - Use `apex-dsud.exe --help` for all flags, including axis and scale overrides. `apex-dsuctl.exe bias` estimates the offset on a stationary, uncorrected stream and prints an option to pass on the next foreground launch. It does not write calibration to the controller.
 
-## Windows test builds and releases
+## Windows workflows
 
-- **Manual build** — In GitHub, open **Actions → Windows build → Run workflow**, choose the branch and run it. Open the completed run and download the Windows x64 ZIP under **Artifacts**. Branch pushes and pull requests produce the same test build.
-- **Release** — Publish a release or pre-release on GitHub. The workflow tests and builds the tagged revision, then attaches the Windows ZIP, source ZIP and both SHA-256 files to that release. Package names use the version in `Cargo.toml`. A draft or a tag by itself does not upload assets.
+**Windows tests** runs on branch pushes, pull requests and manual test runs. Pushes and manual tests on `master` run formatting, Clippy, the full workspace suite and DSU loopback checks. Other branches, including `dev`, and all pull requests run formatting, a workspace check and the controller and DSU protocol tests. Test runs produce no downloadable packages.
+
+**Windows build** runs only on request or when a GitHub release is published.
+
+- **Manual build** — Open **Actions → Windows build → Run workflow**, select a branch and run it. Download the Windows x64 ZIP from **Artifacts** on the completed run.
+- **Release** — Publishing a release or pre-release builds the tagged revision and attaches the Windows ZIP, source ZIP and both SHA-256 files to that release. Package names use the version in `Cargo.toml`. A draft or a tag by itself does not start a build.
 
 ## Build and test
 

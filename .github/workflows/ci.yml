@@ -1,19 +1,21 @@
-name: Windows build
+name: Windows tests
 
 on:
-  workflow_dispatch:
-  release:
-    types: [published]
   push:
     branches: ['**']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: windows-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    name: Test and package Windows x64
+  test:
+    name: ${{ github.ref == 'refs/heads/master' && 'Full tests' || 'Limited tests' }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -22,58 +24,21 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all -- --check
-      - run: cargo +stable clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo +stable test --workspace --all-features --locked
-      - run: cargo +stable build --workspace --all-features --locked --release
-      - run: python tools/check_dsu.py --bin target/release
-      - run: python tools/package_windows.py
-      - name: Upload portable Windows ZIP for testing
-        if: github.event_name != 'release'
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/*-windows-x64.zip
-          archive: false
-          if-no-files-found: error
-      - name: Pass tested packages to the release job
-        if: github.event_name == 'release'
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-assets
-          path: |
-            dist/*.zip
-            dist/*.zip.sha256
-          compression-level: 0
-          if-no-files-found: error
 
-  release:
-    name: Attach packages to the published release
-    if: github.event_name == 'release'
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-assets
-          path: dist
-      - name: Upload Windows and source ZIPs with SHA-256 checksums
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        shell: pwsh
-        run: |
-          $paths = foreach ($kind in 'windows-x64', 'source') {
-            $matchesForKind = @(Get-ChildItem -Path "dist/apex-dsu-*-$kind.zip" -File)
-            if ($matchesForKind.Count -ne 1) { throw "Expected one $kind ZIP" }
-            $zip = $matchesForKind[0]
-            $checksum = "$($zip.FullName).sha256"
-            $hash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
-            $expected = (Get-Content -Raw -LiteralPath $checksum).Trim()
-            if ($expected -ne "$hash  $($zip.Name)") { throw "Checksum mismatch for $($zip.Name)" }
-            $zip.FullName
-            $checksum
-          }
-          gh release upload -- "$env:RELEASE_TAG" @paths
+      # PRs use a merge ref, even when the target branch is master.
+      - name: Check the Windows workspace
+        if: github.ref != 'refs/heads/master'
+        run: cargo +stable check --workspace --all-features --locked
+      - name: Test controller and DSU protocols
+        if: github.ref != 'refs/heads/master'
+        run: cargo +stable test --locked -p apex -p dsu --tests
+
+      - name: Lint all targets
+        if: github.ref == 'refs/heads/master'
+        run: cargo +stable clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Test all workspace packages
+        if: github.ref == 'refs/heads/master'
+        run: cargo +stable test --workspace --all-features --locked
+      - name: Exercise DSU loopback with the integration test binaries
+        if: github.ref == 'refs/heads/master'
+        run: python tools/check_dsu.py --bin target/debug
