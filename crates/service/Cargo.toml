@@ -1,0 +1,31 @@
+[package]
+name = "apex-dsud"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+dsu.workspace = true
+apex6.workspace = true
+
+[features]
+default = ["hid"]
+hid = ["dep:windows-sys"]
+
+[target.'cfg(windows)'.dependencies]
+apex-control.workspace = true
+windows-sys = { workspace = true, optional = true, features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Pipes"] }

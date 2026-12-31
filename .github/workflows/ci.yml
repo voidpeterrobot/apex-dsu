@@ -1,0 +1,33 @@
+name: Apex DSU
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo +stable test --workspace --all-features --locked
+      - run: cargo +stable build --workspace --all-features --locked --release
+      - run: python tools/check_dsu.py --bin target/release
+      - run: python tools/package_windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-dsu-windows-x64
+          path: dist/*
+          if-no-files-found: error
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo +stable test --workspace --no-default-features --locked
+      - run: cargo +stable build --workspace --no-default-features --locked
+      - run: python3 tools/check_dsu.py
