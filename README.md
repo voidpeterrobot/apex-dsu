@@ -1,20 +1,26 @@
 # Apex DSU
 
-A lightweight Windows x64 motion server for the Flydigi Apex 6 Pro. It reads the vendor HID interface and publishes one Cemuhook UDP v1001 controller on **127.0.0.1:26760**. No virtual controller, driver installation, tray process or ApexSenseBridge installation is required.
+A lightweight Windows x64 motion server for the Flydigi **Apex 4, Apex 5 and Apex 6 Pro**. It reads the vendor HID interface and publishes one Cemuhook UDP v1001 controller on **127.0.0.1:26760**. No virtual controller, driver installation, tray process or ApexSenseBridge installation is required.
 
-**Hardware preview.** Simulation and replay work without a controller. Cemu and Dolphin discovered the simulated pad. Live USB and 2.4 GHz receiver operation still require testing on a physical Apex 6 Pro. See [validation results and the hardware checklist](VALIDATION.md).
+**Hardware preview.** Simulated motion works with Cemu and Dolphin. All three models passed synthetic replay tests. Live USB and 2.4 GHz receiver support still needs [testing on physical controllers](VALIDATION.md).
 
 ![Apex DSU panel streaming simulated motion](docs/panel.png)
 
 ## Quick start on Windows
 
-1. Extract the entire ZIP. Keep the three executables together.
+1. Download `apex-dsu-<version>-windows-x64.zip` from Releases or a [Windows test build](#windows-test-builds-and-releases). Extract the entire ZIP and keep the three executables together.
 2. Open **apex-dsu.exe**. Choose **Simulation** and **Motion only**, then **Start service**. The panel should show a changing pitch, yaw or roll and acceleration near 1 g.
 3. Add the controller in your emulator as described below.
-4. For a real controller, stop the simulation, connect the Apex 6 Pro by USB or its receiver, select **Apex 6 Pro** and start again. If another program owns input routing, close it before retrying.
+4. Stop the simulation. Connect one controller by USB or its receiver, follow the model notes below, select **Apex controller** and start again. The server detects the model automatically.
 5. Close the panel to save resources. The server keeps running. To stop, reopen the panel and click **Stop service**, or run `apex-dsuctl.exe stop`.
 
-**Motion only** keeps DSU buttons and triggers released and sticks centered. Use your ordinary gamepad bindings alongside it when the emulator supports combining devices. **Full pad** also sends the standard face buttons, D-pad, shoulders, stick clicks, menu, guide, analog triggers and sticks from the vendor report. Its mapping is provisional. Avoid binding the same controls twice. Simulation in this mode also exercises the left stick, A and right trigger. Rear controls, touch, vibration and haptics are outside this preview.
+| Model | Setup |
+| --- | --- |
+| Apex 4 | Use DInput mode and enable gyro in the active Flydigi Space Station profile. Close Space Station before starting. The service only requests identity and reads the existing stream. |
+| Apex 5 | Wake the controller and close other apps that manage input routing. If the identity check times out in XInput mode, try DInput. The service preserves the ordinary gamepad setting when enabling motion. |
+| Apex 6 Pro | The service checks the IMU capability and selects the gyro axes for the detected edition and firmware. |
+
+**Motion only** keeps DSU buttons and triggers released and sticks centered. Use your ordinary gamepad bindings alongside it when the emulator supports combining devices. **Full pad** also sends the standard face buttons, D-pad, shoulders, stick clicks, menu, guide, analog triggers and sticks from the vendor report. Its mapping is provisional and may differ from your onboard remaps. Avoid binding the same controls twice. Simulation in this mode also exercises the left stick, A and right trigger. Rear controls, touch, vibration and haptics are outside this preview.
 
 ### Emulator setup
 
@@ -50,11 +56,16 @@ For a physical controller, use `apex-dsuctl.exe start` or run one of these foreg
 .\apex-dsud.exe --replay session.txt --loop --port 26761
 ```
 
-- `--list` queries identity. `--passive` also queries transport status but sends no command to change routing. A controller without an existing raw stream will stay disconnected in this mode.
-- Live mode checks device type, IMU capability and transport ownership before temporarily enabling raw reports. It leaves an existing stream alone. Normal shutdown attempts to restore routing that this session enabled. Power loss, unplugging and forced process termination can prevent restoration. If input is stuck, exit the service and power-cycle the controller.
+- `--list` queries identity. `--passive` leaves routing unchanged and waits for an existing stream. With gyro disabled or all sensor values zero the DSU slot remains disconnected.
+- Live mode verifies the model before enabling raw reports. On Apex 5 and 6 Pro it checks for other apps controlling input and leaves existing streams alone. Normal shutdown attempts to restore routing that this session enabled. Power loss, unplugging and forced termination can prevent restoration. If input is stuck, exit the service and power-cycle the controller.
 - `--capture` creates a **new** text file. It includes raw controller reports, including buttons and sticks even in motion-only mode. It omits device paths and serials. Review it before sharing.
 - `--verbose` logs valid incoming requests at a limited rate and reports sample-to-send timing on exit. Background launch logs go to `%LOCALAPPDATA%\ApexDSU\service-26760.log` (the port changes with `--port`). The next background launch on that port replaces the log.
 - Use `apex-dsud.exe --help` for all flags, including axis and scale overrides. `apex-dsuctl.exe bias` estimates the offset on a stationary, uncorrected stream and prints an option to pass on the next foreground launch. It does not write calibration to the controller.
+
+## Windows test builds and releases
+
+- **Manual build** — In GitHub, open **Actions → Windows build → Run workflow**, choose the branch and run it. Open the completed run and download the Windows x64 ZIP under **Artifacts**. Branch pushes and pull requests produce the same test build.
+- **Release** — Publish a release or pre-release on GitHub. The workflow tests and builds the tagged revision, then attaches the Windows ZIP, source ZIP and both SHA-256 files to that release. Package names use the version in `Cargo.toml`. A draft or a tag by itself does not upload assets.
 
 ## Build and test
 
@@ -82,7 +93,7 @@ target/debug/apex-dsuctl watch --seconds 5
 
 ## Credits
 
-Thanks to [ReynArts](https://github.com/ReynArts) and the [ApexSenseBridge](https://github.com/ReynArts/ApexSenseBridge) contributors for decoding the Apex 6 Pro’s motion reports and documenting how the gyro axes vary by firmware.
+Thanks to [ReynArts](https://github.com/ReynArts) and the [ApexSenseBridge](https://github.com/ReynArts/ApexSenseBridge) contributors for decoding Apex motion reports and documenting how the gyro axes vary by model and firmware.
 
 [Full credits and protocol references](CREDITS.md)
 

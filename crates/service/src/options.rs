@@ -1,7 +1,7 @@
-use apex6::{AxisMap, Calibration, Identity};
+use apex::{AxisMap, Calibration, Identity};
 use std::{path::PathBuf, time::Duration};
 
-pub const HELP: &str = "apex-dsud  |  Apex 6 Pro motion over Cemuhook UDP
+pub const HELP: &str = "apex-dsud  |  Apex 4, 5 and 6 Pro motion over Cemuhook UDP
 
 Usage: apex-dsud [--live | --list | --simulate [MODE] | --replay FILE] [options]
 
@@ -20,13 +20,14 @@ Options
   --device N         Select the zero-based candidate from --list
   --passive          Query identity and status without changing routing
   --capture FILE     Save raw operator reports from live HID to a new file
-  --gyro-scale N     Raw counts per degree/second (default 16.4)
-  --accel-scale N    Raw counts per g (default 4757)
+  --gyro-scale N     Counts per degree/second, one value or three in raw X,Y,Z order
+  --accel-scale N    Raw counts per g (default depends on model)
   --gyro-map MAP     Override raw axes in DSU pitch,yaw,roll order, e.g. x,-z,y
-  --accel-map MAP    Override raw axes in DSU X,Y,Z order (default -x,-z,y)
+  --accel-map MAP    Override raw axes in DSU X,Y,Z order
   --gyro-bias A,B,C  Subtract stationary DSU pitch,yaw,roll in degrees/second
   --help             Print this help
 
+Apex 4 needs gyro enabled in the active Flydigi Space Station profile.
 Simulation generates physical units directly. Calibration applies to HID and replay.
 Stop with Ctrl+C. Closing the separate monitor has no effect on the server.";
 
@@ -61,7 +62,7 @@ pub struct Options {
     pub repeat: bool,
     gyro_map: Option<AxisMap>,
     accel_map: Option<AxisMap>,
-    gyro_scale: Option<f32>,
+    gyro_scale: Option<[f32; 3]>,
     accel_scale: Option<f32>,
     gyro_bias: Option<[f32; 3]>,
 }
@@ -71,6 +72,16 @@ fn scale(text: &str) -> Result<f32, String> {
         .ok()
         .filter(|v| (0.01..=1_000_000.).contains(v))
         .ok_or_else(|| format!("expected positive scale (0.01..1000000), got {text}"))
+}
+
+fn gyro_scale(text: &str) -> Result<[f32; 3], String> {
+    let mut fields = text.split(',');
+    let x = scale(fields.next().unwrap())?;
+    match (fields.next(), fields.next(), fields.next()) {
+        (None, None, None) => Ok([x; 3]),
+        (Some(y), Some(z), None) => Ok([x, scale(y)?, scale(z)?]),
+        _ => Err("expected one gyro scale or three comma-separated scales".into()),
+    }
 }
 
 fn bias(text: &str) -> Result<[f32; 3], String> {
@@ -153,7 +164,7 @@ impl Options {
                     options.duration = Some(Duration::from_secs(secs.into()));
                 }
                 "--port" => options.port = value()?.parse().map_err(|_| "invalid port")?,
-                "--gyro-scale" => options.gyro_scale = Some(scale(&value()?)?),
+                "--gyro-scale" => options.gyro_scale = Some(gyro_scale(&value()?)?),
                 "--accel-scale" => options.accel_scale = Some(scale(&value()?)?),
                 "--gyro-map" => options.gyro_map = Some(value()?.parse()?),
                 "--accel-map" => options.accel_map = Some(value()?.parse()?),
@@ -188,6 +199,30 @@ impl Options {
 mod tests {
     use super::*;
     #[test]
+    fn gyro_scales_follow_raw_channels_before_remapping() {
+        let id = Identity {
+            family: apex::Family::Apex4,
+            model: 0x54,
+            firmware: 0,
+            features: 0,
+            connection: 1,
+        };
+        let sample = apex::Input {
+            gyro: [4, 9, 20],
+            ..Default::default()
+        };
+        for (scale, expected) in [("2,3,5", [4., -2., 3.]), ("2", [10., -2., 4.5])] {
+            let opts = Options::parse(
+                ["--gyro-scale", scale, "--gyro-map", "z,-x,y"]
+                    .into_iter()
+                    .map(str::to_owned),
+            )
+            .unwrap();
+            assert_eq!(opts.calibration(id).convert(&sample).1, expected);
+        }
+    }
+
+    #[test]
     fn rejects_ambiguous_or_invalid_arguments() {
         for args in [
             "--simulate --live",
@@ -197,6 +232,9 @@ mod tests {
             "--gyro-map x,x,y",
             "--gyro-scale 0",
             "--gyro-scale NaN",
+            "--gyro-scale 1,2",
+            "--gyro-scale 1,2,-1",
+            "--gyro-scale 1,2,3,4",
             "--gyro-bias 0,inf,1",
             "--port 65536",
             "--seconds 0",

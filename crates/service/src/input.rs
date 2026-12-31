@@ -1,11 +1,10 @@
 use crate::server::Server;
-use apex6::{Calibration, Input};
+use apex::{Calibration, Input};
 use dsu::Controls;
 use std::time::Instant;
 
 fn controls(sample: &Input) -> Controls {
-    // Vendor V2 sticks are signed, Y positive upward. Standard button
-    // positions are shared with the Flydigi V2 layout in SDL.
+    // Every decoder emits signed Y-up sticks and the same button layout.
     let [lt, rt] = sample.triggers;
     let p = sample.primary;
     let s = sample.secondary;

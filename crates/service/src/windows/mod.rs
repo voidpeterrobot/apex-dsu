@@ -6,7 +6,7 @@ use crate::{
     replay::capture::Capture,
     server::{STOP, Server},
 };
-use apex6::{Input, Session, identify};
+use apex::{Family, Input, Session, identify};
 use std::{
     io,
     sync::atomic::{AtomicBool, Ordering},
@@ -47,17 +47,24 @@ pub fn finished() {
 pub fn list() -> io::Result<()> {
     let devices = hid::candidates()?;
     if devices.is_empty() {
-        println!("No Apex 6 HID collection (37D7:2502, usage page FFA0) found.");
+        println!("No Apex 4, 5 or 6 Pro vendor HID collection found.");
     }
     for (i, path) in devices.iter().enumerate() {
         let id = path
             .open()
             .and_then(|mut device| identify(&mut device, &|| STOP.load(Ordering::Relaxed)));
         match id {
-            Ok(id) => println!(
-                "[{i}] Apex 6 Pro type {:#04x} firmware {:#06x}, connection {:#04x}, features {:#04x}",
-                id.model, id.firmware, id.connection, id.features
-            ),
+            Ok(id) => {
+                let capabilities = if id.family == Family::Apex6Pro {
+                    format!(", features {:#04x}", id.features)
+                } else {
+                    String::new()
+                };
+                println!(
+                    "[{i}] {} type {:#04x} firmware {:#06x}, connection {:#04x}{capabilities}",
+                    id.family, id.model, id.firmware, id.connection
+                );
+            }
             Err(e) => println!("[{i}] unverified HID candidate: {e}"),
         }
     }
@@ -80,7 +87,7 @@ fn select(selected: &mut Option<hid::Path>, index: Option<usize>) -> io::Result<
     let path = paths.get(index.unwrap_or(0)).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
-            "no matching Apex 6 vendor interface (37D7:2502 FFA0)",
+            "no matching Apex 4, 5 or 6 Pro vendor interface",
         )
     })?;
     let device = path.open()?;
@@ -99,7 +106,8 @@ fn stream(
     let id = session.identity;
     let calibration = options.calibration(id);
     eprintln!(
-        "Apex 6 Pro type {:#04x}, firmware {:#06x}, gyro {} / {}, accel {} / {}, {}",
+        "{} type {:#04x}, firmware {:#06x}, gyro {} / {:?}, accel {} / {}, {}",
+        id.family,
         id.model,
         id.firmware,
         calibration.gyro_map,
@@ -112,7 +120,7 @@ fn stream(
             "using existing stream"
         }
     );
-    if id.firmware == 0 {
+    if id.family == Family::Apex6Pro && id.firmware == 0 {
         eprintln!("Unknown firmware, assuming current axes. Check --gyro-map.");
     }
     if let Some(file) = capture {
@@ -124,11 +132,22 @@ fn stream(
         let report = session.read(Duration::from_millis(50))?;
         let now = Instant::now();
         if let Some(r) = report {
-            if let Some(sample) = Input::decode(&r) {
+            if let Some(sample) = Input::decode(id.family, &r) {
                 if input::publish(server, now, &sample, &calibration, options.full_pad) {
                     last = now;
                     zero = false;
                 } else {
+                    if id.family == Family::Apex4 {
+                        // A disabled profile can still produce button reports.
+                        // Stay attached without sending repeated identity queries.
+                        if !zero {
+                            eprintln!(
+                                "Apex 4 IMU is silent. Enable gyro in the active Space Station profile."
+                            );
+                        }
+                        server.disconnect();
+                        last = now;
+                    }
                     zero = true;
                 }
                 if let Some(file) = capture {
@@ -192,7 +211,7 @@ pub fn run(server: &mut Server, options: &Options) -> io::Result<()> {
             Err(e) => {
                 let message = e.to_string();
                 if message != previous {
-                    eprintln!("Waiting for Apex 6 Pro: {message}");
+                    eprintln!("Waiting for Apex controller: {message}");
                     previous = message;
                 }
                 server.wait_until(Instant::now() + delay);

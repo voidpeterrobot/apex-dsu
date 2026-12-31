@@ -177,18 +177,20 @@ impl Canvas {
         } else if p.motion.is_some() {
             "Slot 0 connected".into()
         } else if p.mode.source == Source::Live {
-            "Waiting for an Apex 6 Pro".into()
+            "Waiting for Apex motion".into()
         } else {
             "Waiting for motion data".into()
         };
         let detail = if p.error.is_some() {
             "%LOCALAPPDATA%\\ApexDSU\\service-26760.log"
+        } else if p.running && p.mode.source == Source::Live && p.motion.is_none() {
+            "Apex 4 requires DInput mode and gyro enabled."
         } else if p.running {
             "Closing this window keeps the service running."
         } else if p.mode.source == Source::Simulation {
             "Try a motion stream without a controller."
         } else {
-            "Connect by USB or the 2.4 GHz receiver."
+            "Apex 4, 5 or 6 Pro via USB or 2.4 GHz receiver."
         };
         self.text(
             24,

@@ -1,4 +1,4 @@
-use apex6::*;
+use apex::*;
 use std::{collections::VecDeque, io, time::Duration};
 
 struct Mock {
@@ -40,10 +40,13 @@ fn fake(command: u8, fields: &[(usize, u8)]) -> Report {
         r[i + 1] = value;
     }
     r[32] = r[3..32].iter().map(|&x| u32::from(x)).sum::<u32>() as u8;
-    r
+    Report::received(Family::Apex6Pro, &r)
 }
 
 impl Transport for Mock {
+    fn family(&self) -> Family {
+        Family::Apex6Pro
+    }
     fn write(&mut self, r: &Report) -> io::Result<()> {
         self.writes.push((r[3], r[6]));
         match r[3] {
@@ -109,9 +112,12 @@ fn owns_new_stream_and_preserves_first_sample() {
     let mut session = device.open().unwrap();
     assert!(session.enabled_routing());
     assert_eq!(
-        Input::decode(&session.read(Duration::ZERO).unwrap().unwrap())
-            .unwrap()
-            .accel,
+        Input::decode(
+            Family::Apex6Pro,
+            &session.read(Duration::ZERO).unwrap().unwrap()
+        )
+        .unwrap()
+        .accel,
         [0, 0, 1]
     );
     session.restore().unwrap();

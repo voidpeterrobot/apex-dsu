@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/dsu", "crates/apex6", "crates/service", "crates/ctl", "crates/control"]
+members = ["crates/dsu", "crates/apex", "crates/service", "crates/ctl", "crates/control"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,7 +11,7 @@ license = "MIT"
 
 [workspace.dependencies]
 dsu = { path = "crates/dsu" }
-apex6 = { path = "crates/apex6" }
+apex = { path = "crates/apex" }
 apex-control = { path = "crates/control" }
 windows-sys = "0.61.2"
 

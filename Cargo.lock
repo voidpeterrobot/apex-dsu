@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "apex"
+version = "0.1.0"
+
+[[package]]
 name = "apex-control"
 version = "0.1.0"
 dependencies = [
@@ -22,15 +26,11 @@ dependencies = [
 name = "apex-dsud"
 version = "0.1.0"
 dependencies = [
+ "apex",
  "apex-control",
- "apex6",
  "dsu",
  "windows-sys",
 ]
-
-[[package]]
-name = "apex6"
-version = "0.1.0"
 
 [[package]]
 name = "cfg-if"

@@ -1,5 +1,5 @@
 [package]
-name = "apex6"
+name = "apex"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

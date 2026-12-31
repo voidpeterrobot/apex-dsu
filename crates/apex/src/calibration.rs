@@ -1,4 +1,4 @@
-use crate::{Identity, Input};
+use crate::{Family, Identity, Input};
 use std::{fmt, str::FromStr};
 
 /// Signed one-based sensor channels, in output order.
@@ -6,24 +6,24 @@ use std::{fmt, str::FromStr};
 pub struct AxisMap([i8; 3]);
 
 impl AxisMap {
-    fn apply(self, raw: [i16; 3]) -> [f32; 3] {
+    fn apply(self, raw: [i16; 3], scale: [f32; 3]) -> [f32; 3] {
         self.0.map(|n| {
             // Convert first so that negating -32768 is well-defined.
-            f32::from(raw[n.unsigned_abs() as usize - 1]) * f32::from(n.signum())
+            let index = n.unsigned_abs() as usize - 1;
+            f32::from(raw[index]) * f32::from(n.signum()) / scale[index]
         })
     }
 
     pub fn gyro(identity: Identity) -> Self {
         // Reference maps into Sony axes first. To send DSU we additionally
         // invert yaw and roll (right turn and right grip down are positive).
-        match (identity.firmware, identity.model) {
-            (1..=0x9075, 0x99) => Self([1, 3, 2]),
-            (1..=0x9075, _) => Self([2, 1, 3]),
+        match (identity.family, identity.firmware, identity.model) {
+            (Family::Apex4, ..) => Self([1, -2, 3]),
+            (Family::Apex6Pro, 1..=0x9075, 0x99) => Self([1, 3, 2]),
+            (Family::Apex6Pro, 1..=0x9075, _) => Self([2, 1, 3]),
             _ => Self([1, -3, 2]),
         }
     }
-
-    pub const ACCEL: Self = Self([-1, -3, 2]);
 }
 
 impl FromStr for AxisMap {
@@ -74,7 +74,8 @@ impl fmt::Display for AxisMap {
 pub struct Calibration {
     pub gyro_map: AxisMap,
     pub accel_map: AxisMap,
-    pub counts_per_dps: f32,
+    /// Per raw channel, before the axis permutation.
+    pub counts_per_dps: [f32; 3],
     pub counts_per_g: f32,
     /// Stationary angular velocity in output coordinates (degrees/second).
     pub bias: [f32; 3],
@@ -82,23 +83,31 @@ pub struct Calibration {
 
 impl Calibration {
     pub fn for_device(identity: Identity) -> Self {
+        let (counts_per_dps, counts_per_g) = match identity.family {
+            // Empirical V1 gains from ApexSenseBridge's tilt measurements.
+            Family::Apex4 => ([1. / 0.45, 1. / 0.25, 1. / 0.12], 800.),
+            // SDL's V2 driver uses a signed 16-bit range of +/- 2000 deg/s.
+            Family::Apex5 => ([32768. / 2000.; 3], 4096.),
+            // ApexSenseBridge's full-turn test measured 16.4–16.7 counts/dps.
+            Family::Apex6Pro => ([16.4; 3], 4757.),
+        };
         Self {
             gyro_map: AxisMap::gyro(identity),
-            accel_map: AxisMap::ACCEL,
-            // ApexSenseBridge's full-turn test measured 16.4–16.7 counts/dps.
-            counts_per_dps: 16.4,
-            counts_per_g: 4757.,
+            accel_map: if identity.family == Family::Apex4 {
+                AxisMap([1, -3, -2])
+            } else {
+                AxisMap([-1, -3, 2])
+            },
+            counts_per_dps,
+            counts_per_g,
             bias: [0.; 3],
         }
     }
 
     pub fn convert(&self, input: &Input) -> ([f32; 3], [f32; 3]) {
-        let acc = self
-            .accel_map
-            .apply(input.accel)
-            .map(|v| v / self.counts_per_g);
-        let gyro = self.gyro_map.apply(input.gyro);
-        let dps = std::array::from_fn(|i| gyro[i] / self.counts_per_dps - self.bias[i]);
+        let acc = self.accel_map.apply(input.accel, [self.counts_per_g; 3]);
+        let gyro = self.gyro_map.apply(input.gyro, self.counts_per_dps);
+        let dps = std::array::from_fn(|i| gyro[i] - self.bias[i]);
         (acc, dps)
     }
 }

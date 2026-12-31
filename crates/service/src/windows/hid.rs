@@ -1,6 +1,6 @@
 //! All device access stays on the source thread. Overlapped operations have
 //! finite deadlines, including the write that requests temporary routing.
-use apex6::{PRODUCT, REPORT_LEN, Report, Transport, USAGE_PAGE, VENDOR};
+use apex::{Family, Report, Transport};
 use std::{
     io,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -90,7 +90,7 @@ pub fn candidates() -> io::Result<Vec<Path>> {
                 continue;
             };
             let path = Path(name[..=end].to_vec());
-            if path.handle(0).and_then(|h| lengths(&h)).is_ok() {
+            if path.handle(0).and_then(|h| descriptor(&h, &path)).is_ok() {
                 paths.push(path);
             }
         }
@@ -100,6 +100,12 @@ pub fn candidates() -> io::Result<Vec<Path>> {
 }
 
 impl Path {
+    fn interface(&self) -> Option<u8> {
+        let name = String::from_utf16_lossy(&self.0).to_ascii_lowercase();
+        let (_, suffix) = name.split_once("&mi_")?;
+        u8::from_str_radix(suffix.get(..2)?, 16).ok()
+    }
+
     fn handle(&self, access: u32) -> io::Result<OwnedHandle> {
         // SAFETY: private Path contains one NUL-terminated device path.
         unsafe {
@@ -122,16 +128,17 @@ impl Path {
     pub fn open(&self) -> io::Result<Hid> {
         let file = self.handle(GENERIC_READ | GENERIC_WRITE)?;
         // Re-check on the actual handle in case the device changed after enumeration.
-        let (input, output) = lengths(&file)?;
-        if input < 32 || output < REPORT_LEN {
+        let (family, input, output) = descriptor(&file, self)?;
+        if !family.supports_lengths(input, output) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                format!("unexpected report lengths ({input} input, {output} output)"),
+                format!("unexpected {family} report lengths ({input} input, {output} output)"),
             ));
         }
         let operation = Operation::new(input.max(output))?;
         Ok(Hid {
             file,
+            family,
             input,
             output,
             operation: Some(operation),
@@ -139,7 +146,7 @@ impl Path {
     }
 }
 
-fn lengths(file: &OwnedHandle) -> io::Result<(usize, usize)> {
+fn descriptor(file: &OwnedHandle, path: &Path) -> io::Result<(Family, usize, usize)> {
     let handle = file.as_raw_handle();
     let mut attr = HIDD_ATTRIBUTES {
         Size: size_of::<HIDD_ATTRIBUTES>() as u32,
@@ -153,7 +160,7 @@ fn lengths(file: &OwnedHandle) -> io::Result<(usize, usize)> {
         if !HidD_GetAttributes(handle, &mut attr) {
             return Err(io::Error::last_os_error());
         }
-        if (attr.VendorID, attr.ProductID) != (VENDOR, PRODUCT) {
+        if !matches!(attr.VendorID, 0x37d7 | 0x04b4) {
             return Err(io::ErrorKind::Unsupported.into());
         }
         if !HidD_GetPreparsedData(handle, &mut data) {
@@ -161,11 +168,19 @@ fn lengths(file: &OwnedHandle) -> io::Result<(usize, usize)> {
         }
         let status = HidP_GetCaps(data, &mut caps);
         HidD_FreePreparsedData(data);
-        if status != HIDP_STATUS_SUCCESS || caps.UsagePage != USAGE_PAGE {
+        if status != HIDP_STATUS_SUCCESS {
             return Err(io::ErrorKind::Unsupported.into());
         }
     }
+    let family = Family::candidate(
+        attr.VendorID,
+        attr.ProductID,
+        caps.UsagePage,
+        path.interface(),
+    )
+    .ok_or(io::ErrorKind::Unsupported)?;
     Ok((
+        family,
         caps.InputReportByteLength.into(),
         caps.OutputReportByteLength.into(),
     ))
@@ -197,6 +212,7 @@ impl Operation {
 
 pub struct Hid {
     file: OwnedHandle,
+    family: Family,
     input: usize,
     output: usize,
     operation: Option<Operation>,
@@ -222,7 +238,13 @@ impl Hid {
             }
             let ok = if let Some(report) = write {
                 op.buffer[..self.output].fill(0);
-                op.buffer[..REPORT_LEN].copy_from_slice(report);
+                if report.len() > self.output {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "command exceeds the HID output report length",
+                    ));
+                }
+                op.buffer[..report.len()].copy_from_slice(report);
                 WriteFile(
                     handle,
                     op.buffer.as_ptr(),
@@ -288,6 +310,10 @@ impl Hid {
 }
 
 impl Transport for Hid {
+    fn family(&self) -> Family {
+        self.family
+    }
+
     fn write(&mut self, report: &Report) -> io::Result<()> {
         let n = self.transfer(Some(report), Duration::from_secs(1))?;
         if n != self.output {
@@ -310,26 +336,32 @@ impl Transport for Hid {
                 "HID read returned no data",
             ));
         }
-        let mut out = [0; REPORT_LEN];
         let bytes = &self.operation.as_ref().unwrap().buffer[..n];
-        // Validate the actual byte count before padding. A short Windows
-        // report must never acquire a synthetic zero checksum.
-        if let Some(frame) = apex6::frame(bytes) {
-            out[1..].copy_from_slice(frame);
-        }
-        Ok(Some(out))
+        Ok(Some(Report::received(self.family, bytes)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apex6::Command;
+    use apex::Command;
     use std::{
         fs::File,
         io::{Read, Write},
     };
     use windows_sys::Win32::System::Pipes::*;
+
+    #[test]
+    fn composite_interface_numbers_are_case_insensitive() {
+        for (name, expected) in [
+            ("HID#VID_04B4&PID_2412&MI_02&Col01#device", Some(2)),
+            ("hid#vid_04b4&pid_2412&mi_01#device", Some(1)),
+            ("hid#vid_04b4&pid_2412#device", None),
+        ] {
+            let path = Path(name.encode_utf16().chain([0]).collect());
+            assert_eq!(path.interface(), expected);
+        }
+    }
 
     // A local message pipe exercises the real overlapped handle, buffers and
     // cancellation path without enumerating or writing to an attached pad.
@@ -356,6 +388,7 @@ mod tests {
         };
         let mut device = Hid {
             file: path.handle(GENERIC_READ | GENERIC_WRITE)?,
+            family: Family::Apex6Pro,
             input: 64,
             output: 64,
             operation: Some(Operation::new(64)?),
@@ -371,24 +404,40 @@ mod tests {
         assert_eq!(device.read(Duration::from_millis(5))?, None);
 
         let timeout = Duration::from_secs(1);
-        let report = Command::Status.encode();
+        let report = Command::Status6.encode();
         // Dirty the input buffer so a following padded write must clear it.
         let mut padded = [0xaa; 64];
-        padded[..REPORT_LEN].copy_from_slice(&report);
+        padded[..report.len()].copy_from_slice(&report);
         peer.write_all(&padded)?;
         assert_eq!(device.read(timeout)?, Some(report));
         device.write(&report)?;
         peer.read_exact(&mut padded)?;
-        assert_eq!(padded[..REPORT_LEN], report);
-        assert!(padded[REPORT_LEN..].iter().all(|&b| b == 0));
+        assert_eq!(padded[..report.len()], report[..]);
+        assert!(padded[report.len()..].iter().all(|&b| b == 0));
 
         peer.write_all(&report[1..])?;
         assert_eq!(device.read(timeout)?, Some(report));
         // This truncated frame would pass if padded to a zero checksum.
-        let mut short = [0; REPORT_LEN - 1];
+        let mut short = [0; 32];
         short[1..3].copy_from_slice(&[0x5a, 0xa5]);
         peer.write_all(&short)?;
-        assert!(apex6::frame(&device.read(timeout)?.unwrap()).is_none());
+        assert!(apex::frame(&device.read(timeout)?.unwrap()).is_none());
+        for family in [Family::Apex4, Family::Apex5] {
+            device.family = family;
+            device.output = 32;
+            let query = Command::Info(family).encode();
+            device.write(&query)?;
+            let mut packet = [0xff; 32];
+            peer.read_exact(&mut packet)?;
+            assert_eq!(packet[..query.len()], query[..]);
+            assert!(packet[query.len()..].iter().all(|&b| b == 0));
+            peer.write_all(&packet)?;
+            assert_eq!(&device.read(timeout)?.unwrap()[..], packet);
+            assert_eq!(
+                device.write(&report).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
         drop(peer);
         assert!(device.read(timeout).is_err());
         Ok(())

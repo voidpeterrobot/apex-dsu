@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 dsu.workspace = true
-apex6.workspace = true
+apex.workspace = true
 
 [features]
 default = ["hid"]

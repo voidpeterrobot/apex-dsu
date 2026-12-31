@@ -19,7 +19,7 @@ use windows_sys::{
 pub const WIDTH: i32 = 664;
 pub const HEIGHT: i32 = 484;
 pub const BUTTONS: [(u32, &str, i32, i32, i32); 5] = [
-    (LIVE, "Apex 6 Pro", 24, 125, 141),
+    (LIVE, "Apex controller", 24, 125, 141),
     (SIM, "Simulation", 171, 125, 141),
     (MOTION, "Motion only", 352, 125, 141),
     (PAD, "Full pad", 499, 125, 141),
